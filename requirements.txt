@@ -1,6 +1,6 @@
 line-bot-sdk==3.7.0
 flask
 cloudinary
-BeautifulSoup
-
+BeautifulSoup4
 lxml
+
