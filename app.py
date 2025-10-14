@@ -1,23 +1,22 @@
+# app.py  （只貼 /push 主要改良版；保留你的其它 route）
 import requests, re, os, random, datetime
 from bs4 import BeautifulSoup
-from pathlib import Path
-from flask import Flask
+from flask import Flask, jsonify
 from opencc import OpenCC
 import cloudinary
 import cloudinary.uploader
 
 app = Flask(__name__)
 
-# =========[ 使用者設定區 ]=========
+# 建議把下面敏感資料改成 Vercel 的環境變數（不要硬寫在程式）
 cloudinary.config(
-    cloud_name="dkiggmmuk",
-    api_key="218587589726551",
-    api_secret="dAU_fPF6d0mm5d14_-1u-vqBptA"
+    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME", "dkiggmmuk"),
+    api_key=os.getenv("CLOUDINARY_API_KEY", "218587589726551"),
+    api_secret=os.getenv("CLOUDINARY_API_SECRET", "dAU_fPF6d0mm5d14_-1u-vqBptA")
 )
 
-CHANNEL_ACCESS_TOKEN = "Ag0RQgh92gLb0shB4NSncDyUol/HUIvDThofPFaK9gNpx1qbk2c2st56W12s1rXS2Fh/7XZLGmR+JDO6rZccgjGlwHfiJqJiTPLowA94sNVAoqwMhJWyjPjIEj8uj7PHUA4O5i7KhI/IAkhyaWzF5AdB04t89/1O/w1cDnyilFU="
-USER_ID = "Uf51ffd305ce026921198cca620f8b554"
-# =================================
+CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "你的_token")
+USER_ID = os.getenv("LINE_USER_ID", "你的_user_id")
 
 @app.route('/')
 def home():
@@ -26,60 +25,53 @@ def home():
 @app.route('/push')
 def push_message():
     try:
-        # ---- (1) 取得每日早安句 ----
+        # (1) 取得每日早安句（如你原本）
         url = 'https://blissbies.com/blog/good-morning-greetings-zh/'
-        html = requests.get(url)
-        bs = BeautifulSoup(html.text, 'lxml')
+        r = requests.get(url, timeout=8)
+        r.raise_for_status()
+        bs = BeautifulSoup(r.text, 'lxml')
         content = bs.select('h2.wp-block-heading~p~ol>li')
         content_txt = [x.text.strip() for x in content if x.text.strip()]
+        if not content_txt:
+            raise RuntimeError("無法在目標頁面抓到早安句")
 
-        # ---- (2) 簡體轉繁體 ----
+        # (2) 簡體轉繁體
         cc = OpenCC('s2t')
         phrases = [cc.convert(x) for x in content_txt]
 
-        # ---- (3) 產生當日訊息 ----
-        now = datetime.datetime.now()
-        today = now.strftime("%Y/%m/%d")
+        # (3) 產生當日訊息
+        today = datetime.datetime.now().strftime("%Y/%m/%d")
         message_text = random.choice(phrases) + "\n" + f"🌞 早安！今天是 {today}"
 
-        # ---- (4) 取得圖片 ----
-        url = "https://sticker.fpg.com.tw/sticker.aspx?sticker_id=200000602"
-        res = requests.get(url)
-        soup = BeautifulSoup(res.text, 'lxml')
+        # (4) 取得圖片 URL（**不下載**，只抓網址）
+        sticker_page = "https://sticker.fpg.com.tw/sticker.aspx?sticker_id=200000602"
+        r2 = requests.get(sticker_page, timeout=8)
+        r2.raise_for_status()
+        soup = BeautifulSoup(r2.text, 'lxml')
         img_list = soup.find_all('img')
         pattern = re.compile(r'.+\.jpg$', re.IGNORECASE)
-        img_set = set()
-
-        for x in img_list:
-            src = x.get('data-original', '')
+        img_urls = []
+        for img in img_list:
+            src = img.get('data-original', '') or img.get('src', '')
+            if not src:
+                continue
+            if not src.startswith('http'):
+                src = 'https://sticker.fpg.com.tw/' + src.lstrip('/')
             if pattern.match(src):
-                if not src.startswith('http'):
-                    src = 'https://sticker.fpg.com.tw/' + src
-                img_set.add(src)
+                img_urls.append(src)
+        img_urls = sorted(set(img_urls))
+        if not img_urls:
+            raise RuntimeError("找不到符合條件的圖片 URL")
 
-        img_list_final = sorted(list(img_set))[:20]
+        # (5) 隨機選一張 URL，直接交給 Cloudinary remote fetch（Cloudinary 會去抓取）
+        selected_url = random.choice(img_urls)
+        # cloudinary.uploader.upload 可以直接傳遠端 URL
+        upload_result = cloudinary.uploader.upload(selected_url, timeout=60)
+        cloud_url = upload_result.get("secure_url")
+        if not cloud_url:
+            raise RuntimeError("Cloudinary 回傳沒有 secure_url")
 
-        # 建立資料夾
-        dir_name = 'data'
-        os.makedirs(dir_name, exist_ok=True)
-
-        for i, x in enumerate(img_list_final):
-            content = requests.get(x).content
-            file_name = f'{dir_name}/img{i}.jpg'
-            with open(file_name, 'wb') as fwb:
-                fwb.write(content)
-
-        image_files = list(Path("data/").glob("*.jpg"))
-        if not image_files:
-            return "找不到圖片", 500
-
-        selected_image = random.choice(image_files)
-
-        # ---- (5) 上傳到 Cloudinary ----
-        result = cloudinary.uploader.upload(str(selected_image))
-        cloud_url = result["secure_url"]
-
-        # ---- (6) 傳送 LINE 推播 ----
+        # (6) 傳送 LINE 推播（push）
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {CHANNEL_ACCESS_TOKEN}"
@@ -88,22 +80,22 @@ def push_message():
             "to": USER_ID,
             "messages": [
                 {"type": "text", "text": message_text},
-                {
-                    "type": "image",
-                    "originalContentUrl": cloud_url,
-                    "previewImageUrl": cloud_url
-                }
+                {"type": "image", "originalContentUrl": cloud_url, "previewImageUrl": cloud_url}
             ]
         }
-        res = requests.post("https://api.line.me/v2/bot/message/push",
-                            headers=headers, json=payload)
+        res = requests.post("https://api.line.me/v2/bot/message/push", headers=headers, json=payload, timeout=8)
+        # 將外部回應記錄到 Vercel log（print 可在 Dashboard logs 看到）
+        print("LINE API status:", res.status_code, "body:", res.text)
+
         if res.status_code == 200:
-            return f"✅ 成功推播：{message_text}"
+            return jsonify({"ok": True, "msg": "推播成功"}), 200
         else:
-            return f"❌ LINE 傳送失敗：{res.text}", 500
+            return jsonify({"ok": False, "error": res.text}), 500
 
     except Exception as e:
-        return f"❌ 發生錯誤：{e}", 500
+        # 將完整錯誤顯示於 logs，供你在 Vercel 查看
+        print("ERROR in /push:", repr(e))
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 if __name__ == "__main__":
     app.run()
