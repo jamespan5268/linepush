@@ -1,4 +1,4 @@
-# app.py  （只貼 /push 主要改良版；保留你的其它 route）
+# app.py
 import requests, re, os, random, datetime
 from bs4 import BeautifulSoup
 from flask import Flask, jsonify
@@ -8,7 +8,7 @@ import cloudinary.uploader
 
 app = Flask(__name__)
 
-# 建議把下面敏感資料改成 Vercel 的環境變數（不要硬寫在程式）
+# 
 cloudinary.config(
     cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME", "dkiggmmuk"),
     api_key=os.getenv("CLOUDINARY_API_KEY", "218587589726551"),
@@ -25,7 +25,7 @@ def home():
 @app.route('/push')
 def push_message():
     try:
-        # (1) 取得每日早安句（如你原本）
+        # (1) 取得每日早安句
         url = 'https://blissbies.com/blog/good-morning-greetings-zh/'
         r = requests.get(url, timeout=8)
         r.raise_for_status()
@@ -43,7 +43,7 @@ def push_message():
         today = datetime.datetime.now().strftime("%Y/%m/%d")
         message_text = random.choice(phrases) + "\n" + f"🌞 早安！今天是 {today}"
 
-        # (4) 取得圖片 URL（**不下載**，只抓網址）
+        # (4) 取得圖片 URL
         sticker_page = "https://sticker.fpg.com.tw/sticker.aspx?sticker_id=200000602"
         r2 = requests.get(sticker_page, timeout=8)
         r2.raise_for_status()
@@ -93,9 +93,10 @@ def push_message():
             return jsonify({"ok": False, "error": res.text}), 500
 
     except Exception as e:
-        # 將完整錯誤顯示於 logs，供你在 Vercel 查看
+        # 將完整錯誤顯示於 logs
         print("ERROR in /push:", repr(e))
         return jsonify({"ok": False, "error": str(e)}), 500
+
 
 
 
